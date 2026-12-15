@@ -69,7 +69,7 @@ class SecurityIntegrationTest {
 
         mockMvc.perform(get("/pets"))
                 .andExpect(status().isUnauthorized())
-                .andExpect(jsonPath("$.message").value("Authentication required"));
+                .andExpect(jsonPath("$.error").value("Authentication required"));
 
         mockMvc.perform(get("/appointments"))
                 .andExpect(status().isUnauthorized());
