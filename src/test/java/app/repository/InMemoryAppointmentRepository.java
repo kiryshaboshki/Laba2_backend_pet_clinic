@@ -32,6 +32,14 @@ public class InMemoryAppointmentRepository {
                         yield Optional.ofNullable(storage.get(id));
                     }
                     case "findAll", "findAllWithPet" -> new ArrayList<>(storage.values());
+                    case "findAllByOwnerIdWithPet" -> {
+                        UUID ownerId = (UUID) args[0];
+                        yield storage.values().stream()
+                                .filter(a -> a.getPet() != null
+                                        && a.getPet().getOwner() != null
+                                        && ownerId.equals(a.getPet().getOwner().getId()))
+                                .toList();
+                    }
                     case "delete" -> {
                         Appointment appointment = (Appointment) args[0];
                         if (appointment != null && appointment.getId() != null) {

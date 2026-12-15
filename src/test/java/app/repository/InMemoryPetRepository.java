@@ -31,6 +31,12 @@ public class InMemoryPetRepository {
                         yield Optional.ofNullable(storage.get(id));
                     }
                     case "findAll" -> new ArrayList<>(storage.values());
+                    case "findByOwner_Id" -> {
+                        UUID ownerId = (UUID) args[0];
+                        yield storage.values().stream()
+                                .filter(p -> p.getOwner() != null && ownerId.equals(p.getOwner().getId()))
+                                .toList();
+                    }
                     case "delete" -> {
                         Pet pet = (Pet) args[0];
                         if (pet != null && pet.getId() != null) {
