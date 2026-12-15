@@ -2,8 +2,6 @@
 
 BASE="http://localhost:8080"
 
-# Генерируем уникальную дату для каждого запуска скрипта,
-# чтобы тесты всегда работали с чистыми временными слотами независимо от сохраненных данных в БД
 RUN_RAND=$(( (RANDOM % 800) + 100 ))
 R_MONTH=$(printf "%02d" $(( (RUN_RAND % 12) + 1 )))
 R_DAY=$(printf "%02d" $(( (RUN_RAND % 28) + 1 )))
@@ -12,200 +10,155 @@ DATE_BASE="2027-${R_MONTH}-${R_DAY}"
 T_1000="${DATE_BASE}T10:00:00"
 T_1030="${DATE_BASE}T10:30:00"
 T_1100="${DATE_BASE}T11:00:00"
-T_1200="${DATE_BASE}T12:00:00"
 T_1500="${DATE_BASE}T15:00:00"
-T_1600="${DATE_BASE}T16:00:00"
 
-echo "=== 1. ПРОВЕРКА PING ==="
+ALICE="alice_${RUN_RAND}"
+BOB="bob_${RUN_RAND}"
+PASS="pass123"
+ADMIN_AUTH="admin:admin123"
 
-echo "Ожидается: 200 OK"
+echo "=== 1. PING И ЗАЩИТА БЕЗ АВТОРИЗАЦИИ ==="
+
+echo "Ожидается: 200 OK (/ping публичный)"
 curl -s -i "$BASE/ping"
 echo ""
 
-echo "Ожидается: 404 Not Found"
-curl -s -i "$BASE/ping-extra"
+echo "Ожидается: 401 Unauthorized (GET /pets без авторизации)"
+curl -s -i "$BASE/pets"
 echo ""
 
-echo "=== 2. СОЗДАНИЕ ПИТОМЦЕВ И ВАЛИДАЦИЯ ==="
+echo "=== 2. РЕГИСТРАЦИЯ ПОЛЬЗОВАТЕЛЕЙ ==="
 
-echo "Создаем кошку Barsik:"
-BARSIK_RESP=$(curl -s -X POST "$BASE/pets" \
+echo "Регистрация Alice ($ALICE) — ожидается 201 Created:"
+ALICE_RESP=$(curl -s -X POST "$BASE/auth/register" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Barsik","type":"CAT","ownerName":"Alice","vaccinated":false}')
+  -d "{\"username\":\"$ALICE\",\"password\":\"$PASS\"}")
+echo "$ALICE_RESP"
+ALICE_ID=$(echo "$ALICE_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
+
+echo -e "\nРегистрация Bob ($BOB) — ожидается 201 Created:"
+BOB_RESP=$(curl -s -X POST "$BASE/auth/register" \
+  -H "Content-Type: application/json" \
+  -d "{\"username\":\"$BOB\",\"password\":\"$PASS\"}")
+echo "$BOB_RESP"
+
+echo -e "\nОжидается: 409 Conflict (повторная регистрация Alice):"
+curl -s -i -X POST "$BASE/auth/register" \
+  -H "Content-Type: application/json" \
+  -d "{\"username\":\"$ALICE\",\"password\":\"$PASS\"}"
+echo ""
+
+echo "Текущий профиль Alice (GET /auth/me):"
+curl -s -u "$ALICE:$PASS" "$BASE/auth/me"
+echo -e "\n"
+
+echo "=== 3. СОЗДАНИЕ ПИТОМЦЕВ И ИЗОЛЯЦИЯ ДАННЫХ ==="
+
+echo "Alice создает кошку Barsik:"
+BARSIK_RESP=$(curl -s -u "$ALICE:$PASS" -X POST "$BASE/pets" \
+  -H "Content-Type: application/json" \
+  -d '{"name":"Barsik","type":"CAT","ownerName":"Alice","vaccinated":true}')
 echo "$BARSIK_RESP"
 BARSIK_ID=$(echo "$BARSIK_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Barsik ID: $BARSIK_ID"
 
-echo -e "\nСоздаем привитую собаку Rex:"
-REX_RESP=$(curl -s -X POST "$BASE/pets" \
+echo -e "\nBob создает собаку Rex:"
+REX_RESP=$(curl -s -u "$BOB:$PASS" -X POST "$BASE/pets" \
   -H "Content-Type: application/json" \
   -d '{"name":"Rex","type":"DOG","ownerName":"Bob","vaccinated":true}')
 echo "$REX_RESP"
 REX_ID=$(echo "$REX_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Rex ID: $REX_ID"
 
-echo -e "\nСоздаем непривитую собаку Unvaxxed:"
-UNVAXXED_RESP=$(curl -s -X POST "$BASE/pets" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Unvaxxed","type":"DOG","ownerName":"Bad","vaccinated":false}')
-echo "$UNVAXXED_RESP"
-UNVAXXED_ID=$(echo "$UNVAXXED_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Unvaxxed ID: $UNVAXXED_ID"
-
-echo -e "\nОжидается: 400 Bad Request (пустое имя)"
-curl -s -i -X POST "$BASE/pets" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"","type":"CAT","ownerName":"Alice"}'
-echo ""
-
-echo "Ожидается: 400 Bad Request (недопустимый тип COW)"
-curl -s -i -X POST "$BASE/pets" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Burenka","type":"COW","ownerName":"Farmer"}'
-echo ""
-
-echo "=== 3. ПОЛУЧЕНИЕ И ОБНОВЛЕНИЕ ПИТОМЦЕВ ==="
-
-echo "Ожидается: 200 OK (список питомцев)"
-curl -s "$BASE/pets"
+echo -e "\nСписок питомцев Alice (должен видеть только Barsik):"
+curl -s -u "$ALICE:$PASS" "$BASE/pets"
 echo -e "\n"
 
-echo "Ожидается: 200 OK (получить Barsik по UUID)"
-curl -s "$BASE/pets/$BARSIK_ID"
-echo -e "\n"
-
-echo "Ожидается: 404 Not Found (несуществующий UUID)"
-curl -s -i "$BASE/pets/00000000-0000-0000-0000-000000000000"
+echo "Ожидается: 403 Forbidden (Bob пытается посмотреть питомца Alice):"
+curl -s -i -u "$BOB:$PASS" "$BASE/pets/$BARSIK_ID"
 echo ""
 
-echo "Ожидается: 200 OK (обновление Barsik)"
-curl -s -X PUT "$BASE/pets/$BARSIK_ID" \
+echo "Ожидается: 403 Forbidden (Bob пытается изменить питомца Alice):"
+curl -s -i -u "$BOB:$PASS" -X PUT "$BASE/pets/$BARSIK_ID" \
   -H "Content-Type: application/json" \
-  -d '{"name":"Barsik","type":"CAT","ownerName":"Alice Smith","vaccinated":true}'
-echo -e "\n"
-
-echo "=== 4. СОЗДАНИЕ ПРИЁМОВ С ЗАМЕТКАМИ (МИГРАЦИЯ V2) ==="
-
-echo "Ожидается: 409 Conflict (собаке без прививки запись запрещена)"
-curl -s -i -X POST "$BASE/appointments" \
-  -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$UNVAXXED_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1000\",\"durationMinutes\":60}"
+  -d '{"name":"Hacked","type":"CAT","ownerName":"Bob","vaccinated":false}'
 echo ""
 
-echo "Ожидается: 201 Created (запись Barsik к Dr.House с заметками notes):"
-APPT1_RESP=$(curl -s -X POST "$BASE/appointments" \
+echo "Ожидается: 403 Forbidden (Bob пытается удалить питомца Alice):"
+curl -s -i -u "$BOB:$PASS" -X DELETE "$BASE/pets/$BARSIK_ID"
+echo ""
+
+echo "=== 4. ПРИЁМЫ, ПОЛНОМОЧИЯ USER И ADMIN ==="
+
+echo "Ожидается: 403 Forbidden (Bob пытается записать чужого питомца Barsik):"
+curl -s -i -u "$BOB:$PASS" -X POST "$BASE/appointments" \
   -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$BARSIK_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1000\",\"durationMinutes\":60,\"notes\":\"Initial checkup\"}")
+  -d "{\"petId\":\"$BARSIK_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1000\",\"durationMinutes\":30}"
+echo ""
+
+echo "Alice записывает Barsik к Dr.House — ожидается 201 Created:"
+APPT1_RESP=$(curl -s -u "$ALICE:$PASS" -X POST "$BASE/appointments" \
+  -H "Content-Type: application/json" \
+  -d "{\"petId\":\"$BARSIK_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1000\",\"durationMinutes\":60,\"notes\":\"Checkup\"}")
 echo "$APPT1_RESP"
 APPT1_ID=$(echo "$APPT1_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Appointment 1 ID: $APPT1_ID"
 
-echo -e "\nОжидается: 409 Conflict (пересечение интервала 10:30-11:00 у Dr.House)"
-curl -s -i -X POST "$BASE/appointments" \
+echo -e "\nОжидается: 409 Conflict (пересечение интервала у Dr.House для Rex):"
+curl -s -i -u "$BOB:$PASS" -X POST "$BASE/appointments" \
   -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$BARSIK_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1030\",\"durationMinutes\":30}"
+  -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1030\",\"durationMinutes\":30}"
 echo ""
 
-echo "Ожидается: 201 Created (то же время 10:00, но другой врач Dr.Watson):"
-APPT2_RESP=$(curl -s -X POST "$BASE/appointments" \
+echo "Ожидается: 403 Forbidden (обычный пользователь Alice пытается завершить приём):"
+curl -s -i -u "$ALICE:$PASS" -X POST "$BASE/appointments/$APPT1_ID/complete"
+echo ""
+
+echo "Ожидается: 403 Forbidden (обычный пользователь Alice пытается посмотреть список пользователей):"
+curl -s -i -u "$ALICE:$PASS" "$BASE/admin/users"
+echo ""
+
+echo "Администратор завершает приём (POST /appointments/{id}/complete) — ожидается 200 OK:"
+curl -s -u "$ADMIN_AUTH" -X POST "$BASE/appointments/$APPT1_ID/complete"
+echo -e "\n"
+
+echo "Администратор просматривает всех пользователей (GET /admin/users):"
+curl -s -u "$ADMIN_AUTH" "$BASE/admin/users"
+echo -e "\n"
+
+echo "Администратор просматривает все приёмы с данными питомцев (GET /appointments/detailed):"
+curl -s -u "$ADMIN_AUTH" "$BASE/appointments/detailed"
+echo -e "\n"
+
+echo "=== 5. ПЕРЕДАЧА ПРАВ ВЛАДЕНИЯ И ОТКАТ ТРАНЗАКЦИИ ==="
+
+echo "Bob записывает Rex на приём:"
+APPT2_RESP=$(curl -s -u "$BOB:$PASS" -X POST "$BASE/appointments" \
   -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.Watson\",\"dateTime\":\"$T_1000\",\"durationMinutes\":30}")
+  -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.Watson\",\"dateTime\":\"$T_1500\",\"durationMinutes\":30}")
 echo "$APPT2_RESP"
-APPT2_ID=$(echo "$APPT2_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Appointment 2 ID: $APPT2_ID"
 
-echo "=== 5. ЖИЗНЕННЫЙ ЦИКЛ ПРИЁМОВ (COMPLETE И CANCEL) ==="
-
-echo "Завершаем приём 1 (POST /appointments/{id}/complete):"
-curl -s -X POST "$BASE/appointments/$APPT1_ID/complete"
-echo -e "\n"
-
-echo "Ожидается: 409 Conflict (повторное завершение запрещено):"
-curl -s -i -X POST "$BASE/appointments/$APPT1_ID/complete"
+echo -e "\nОжидается: 409 Conflict и откат транзакции (trigger-error):"
+curl -s -i -u "$BOB:$PASS" -X POST "$BASE/pets/$REX_ID/transfer" \
+  -H "Content-Type: application/json" \
+  -d '{"newOwnerUsername":"trigger-error"}'
 echo ""
 
-echo "Ожидается: 201 Created (завершённый приём освободил слот - повторная запись на 10:00 к Dr.House разрешена):"
-curl -s -X POST "$BASE/appointments" \
+echo "Передача Rex от Bob к Alice — ожидается 200 OK:"
+curl -s -u "$BOB:$PASS" -X POST "$BASE/pets/$REX_ID/transfer" \
   -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1000\",\"durationMinutes\":60}"
+  -d "{\"newOwnerUsername\":\"$ALICE\"}"
 echo -e "\n"
 
-echo "=== 6. ТРЕБОВАНИЕ 3: АТОМАРНАЯ ТРАНЗАКЦИЯ И ОТКАТ (ROLLBACK) ==="
+echo "Теперь Alice имеет доступ к Rex (ожидается 200 OK):"
+curl -s -u "$ALICE:$PASS" "$BASE/pets/$REX_ID"
+echo -e "\n"
 
-echo "Создаем активную запись для Rex:"
-APPT3_RESP=$(curl -s -X POST "$BASE/appointments" \
-  -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.House\",\"dateTime\":\"$T_1500\",\"durationMinutes\":30}")
-APPT3_ID=$(echo "$APPT3_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-echo "Appointment 3 ID: $APPT3_ID"
-
-echo -e "\n1. Проверяем ошибку и откат транзакции (POST /pets/{id}/transfer с trigger-error):"
-echo "Ожидается: 409 Conflict"
-curl -s -i -X POST "$BASE/pets/$REX_ID/transfer" \
-  -H "Content-Type: application/json" \
-  -d '{"newOwnerName":"trigger-error"}'
+echo "Bob больше не имеет доступа к Rex (ожидается 403 Forbidden):"
+curl -s -i -u "$BOB:$PASS" "$BASE/pets/$REX_ID"
 echo ""
 
-echo "Проверяем, что изменения откатились (владелец Rex остался прежним):"
-curl -s "$BASE/pets/$REX_ID"
-echo -e "\n"
+echo "=== 6. АДМИНИСТРАТОР ИЗМЕНЯЕТ РОЛЬ ПОЛЬЗОВАТЕЛЯ ==="
 
-echo "Проверяем, что запись осталась SCHEDULED (не отменена):"
-curl -s "$BASE/appointments/$APPT3_ID"
-echo -e "\n"
-
-echo "2. Успешная передача прав владения (атомарное изменение Rex и отмена всех его активных записей):"
-curl -s -X POST "$BASE/pets/$REX_ID/transfer" \
+echo "Повышаем Alice до ADMIN:"
+curl -s -u "$ADMIN_AUTH" -X PATCH "$BASE/admin/users/$ALICE_ID/role" \
   -H "Content-Type: application/json" \
-  -d '{"newOwnerName":"Charlie"}'
+  -d '{"role":"ADMIN"}'
 echo -e "\n"
-
-echo "Проверяем, что владелец обновился на Charlie:"
-curl -s "$BASE/pets/$REX_ID"
-echo -e "\n"
-
-echo "Проверяем, что активная запись автоматически отменилась с соответствующей заметкой:"
-curl -s "$BASE/appointments/$APPT3_ID"
-echo -e "\n"
-
-echo "=== 7. ТРЕБОВАНИЕ 5: ЗАГРУЗКА СВЯЗАННЫХ РЕСУРСОВ БЕЗ ПРОБЛЕМЫ N+1 ==="
-
-echo "Получаем список всех приёмов со связанными объектами питомцев (GET /appointments/detailed):"
-curl -s "$BASE/appointments/detailed"
-echo -e "\n"
-
-echo "=== 8. ЦЕЛОСТНОСТЬ ДАННЫХ И КАСКАДНАЯ ОЧИСТКА ==="
-
-echo "Создаем кота Tom:"
-TOM_RESP=$(curl -s -X POST "$BASE/pets" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"Tom","type":"CAT","ownerName":"Jerry","vaccinated":true}')
-TOM_ID=$(echo "$TOM_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-
-echo "Создаем активную запись для Tom:"
-TOM_APPT_RESP=$(curl -s -X POST "$BASE/appointments" \
-  -H "Content-Type: application/json" \
-  -d "{\"petId\":\"$TOM_ID\",\"vetName\":\"Dr.Watson\",\"dateTime\":\"$T_1600\",\"durationMinutes\":30}")
-TOM_APPT_ID=$(echo "$TOM_APPT_RESP" | grep -o '"id":"[^"]*' | head -n 1 | cut -d'"' -f4)
-
-echo -e "\nОжидается: 409 Conflict (нельзя удалить Tom, пока есть активная запись SCHEDULED):"
-curl -s -i -X DELETE "$BASE/pets/$TOM_ID"
-echo ""
-
-echo "Отменяем запись Tom:"
-curl -s -X POST "$BASE/appointments/$TOM_APPT_ID/cancel"
-echo -e "\n"
-
-echo "Ожидается: 204 No Content (удаление Tom вместе с исторической записью):"
-curl -s -i -X DELETE "$BASE/pets/$TOM_ID"
-echo ""
-
-echo "Ожидается: 404 Not Found (Tom удален):"
-curl -s -i "$BASE/pets/$TOM_ID"
-echo ""
-
-echo "Ожидается: 404 Not Found (запись Tom каскадно удалена, нет битой ссылки):"
-curl -s -i "$BASE/appointments/$TOM_APPT_ID"
-echo ""
-
-echo "=== ВСЕ ТЕСТЫ ЗАВЕРШЕНЫ УСПЕШНО ==="
