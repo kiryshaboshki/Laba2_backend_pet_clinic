@@ -3,8 +3,11 @@ package app.service;
 import app.domain.Appointment;
 import app.domain.AppointmentStatus;
 import app.domain.Pet;
+import app.domain.Role;
+import app.domain.User;
 import app.exception.BadRequestException;
 import app.exception.ConflictException;
+import app.exception.ForbiddenException;
 import app.exception.NotFoundException;
 import app.repository.AppointmentRepository;
 import app.repository.PetRepository;
@@ -26,38 +29,47 @@ public class AppointmentService {
         this.petRepository = petRepository;
     }
 
-    public List<Appointment> list(String vetName, AppointmentStatus status) {
-        return appointmentRepository.findAll().stream()
+    public List<Appointment> list(String vetName, AppointmentStatus status, User currentUser) {
+        List<Appointment> appointments = isAdmin(currentUser)
+                ? appointmentRepository.findAll()
+                : appointmentRepository.findAllByOwnerIdWithPet(currentUser.getId());
+
+        return appointments.stream()
                 .filter(a -> vetName == null || vetName.isBlank() || a.getVetName().equalsIgnoreCase(vetName.trim()))
                 .filter(a -> status == null || a.getStatus() == status)
                 .toList();
     }
 
-    public List<Appointment> listDetailed() {
-        return appointmentRepository.findAllWithPet();
+    public List<Appointment> listDetailed(User currentUser) {
+        if (isAdmin(currentUser)) {
+            return appointmentRepository.findAllWithPet();
+        }
+        return appointmentRepository.findAllByOwnerIdWithPet(currentUser.getId());
     }
 
-    public Appointment get(String id) {
-        return appointmentRepository.findById(parseId(id))
+    public Appointment get(String id, User currentUser) {
+        Appointment appointment = appointmentRepository.findById(parseId(id))
                 .orElseThrow(() -> new NotFoundException("Appointment not found: " + id));
+        checkAccess(appointment, currentUser);
+        return appointment;
     }
 
     @Transactional
-    public Appointment create(Appointment appointment) {
-        validate(appointment, null);
+    public Appointment create(Appointment appointment, User currentUser) {
+        validate(appointment, null, currentUser);
         appointment.setId(null);
         appointment.setStatus(AppointmentStatus.SCHEDULED);
         return appointmentRepository.save(appointment);
     }
 
     @Transactional
-    public Appointment update(String id, Appointment updated) {
-        Appointment existing = get(id);
+    public Appointment update(String id, Appointment updated, User currentUser) {
+        Appointment existing = get(id, currentUser);
         if (existing.getStatus() != AppointmentStatus.SCHEDULED) {
             throw new ConflictException("Only SCHEDULED appointments can be updated");
         }
 
-        validate(updated, existing.getId());
+        validate(updated, existing.getId(), currentUser);
 
         existing.setPet(updated.getPet());
         existing.setVetName(updated.getVetName());
@@ -69,14 +81,18 @@ public class AppointmentService {
     }
 
     @Transactional
-    public void delete(String id) {
-        Appointment appointment = get(id);
+    public void delete(String id, User currentUser) {
+        Appointment appointment = get(id, currentUser);
         appointmentRepository.delete(appointment);
     }
 
     @Transactional
-    public Appointment complete(String id) {
-        Appointment appointment = get(id);
+    public Appointment complete(String id, User currentUser) {
+        if (!isAdmin(currentUser)) {
+            throw new ForbiddenException("Only administrators can complete appointments");
+        }
+        Appointment appointment = appointmentRepository.findById(parseId(id))
+                .orElseThrow(() -> new NotFoundException("Appointment not found: " + id));
         if (appointment.getStatus() != AppointmentStatus.SCHEDULED) {
             throw new ConflictException("Only SCHEDULED appointments can be completed");
         }
@@ -85,8 +101,8 @@ public class AppointmentService {
     }
 
     @Transactional
-    public Appointment cancel(String id) {
-        Appointment appointment = get(id);
+    public Appointment cancel(String id, User currentUser) {
+        Appointment appointment = get(id, currentUser);
         if (appointment.getStatus() == AppointmentStatus.COMPLETED) {
             throw new ConflictException("Cannot cancel a completed appointment");
         }
@@ -97,7 +113,7 @@ public class AppointmentService {
         return appointmentRepository.save(appointment);
     }
 
-    private void validate(Appointment appointment, UUID currentId) {
+    private void validate(Appointment appointment, UUID currentId, User currentUser) {
         if (appointment == null) {
             throw new BadRequestException("Appointment data must not be null");
         }
@@ -112,6 +128,7 @@ public class AppointmentService {
 
         Pet pet = petRepository.findById(appointment.getPet().getId())
                 .orElseThrow(() -> new NotFoundException("Pet not found: " + appointment.getPet().getId()));
+        checkPetAccess(pet, currentUser);
         appointment.setPet(pet);
 
         if (pet.getType().isVaccinationRequired() && !pet.isVaccinated()) {
@@ -141,6 +158,26 @@ public class AppointmentService {
                 }
             }
         }
+    }
+
+    private void checkAccess(Appointment appointment, User currentUser) {
+        checkPetAccess(appointment.getPet(), currentUser);
+    }
+
+    private void checkPetAccess(Pet pet, User currentUser) {
+        if (currentUser == null || currentUser.getId() == null) {
+            throw new ForbiddenException("Access denied");
+        }
+        if (isAdmin(currentUser)) {
+            return;
+        }
+        if (pet.getOwner() == null || !currentUser.getId().equals(pet.getOwner().getId())) {
+            throw new ForbiddenException("Access denied to pet: " + pet.getId());
+        }
+    }
+
+    private boolean isAdmin(User user) {
+        return user != null && user.getRole() == Role.ADMIN;
     }
 
     private UUID parseId(String id) {

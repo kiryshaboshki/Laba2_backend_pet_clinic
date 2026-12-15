@@ -5,6 +5,7 @@ import app.domain.AppointmentStatus;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
 
 import java.util.List;
@@ -19,14 +20,17 @@ public interface AppointmentRepository extends JpaRepository<Appointment, UUID> 
 
     @Override
     @NonNull
-    @EntityGraph(attributePaths = {"pet"})
+    @EntityGraph(attributePaths = {"pet", "pet.owner"})
     Optional<Appointment> findById(@NonNull UUID id);
 
     @Override
     @NonNull
-    @EntityGraph(attributePaths = {"pet"})
+    @EntityGraph(attributePaths = {"pet", "pet.owner"})
     List<Appointment> findAll();
 
-    @Query("SELECT a FROM Appointment a JOIN FETCH a.pet")
+    @Query("SELECT a FROM Appointment a JOIN FETCH a.pet p JOIN FETCH p.owner")
     List<Appointment> findAllWithPet();
+
+    @Query("SELECT a FROM Appointment a JOIN FETCH a.pet p JOIN FETCH p.owner WHERE p.owner.id = :ownerId")
+    List<Appointment> findAllByOwnerIdWithPet(@Param("ownerId") UUID ownerId);
 }
