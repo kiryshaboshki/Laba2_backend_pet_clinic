@@ -18,7 +18,7 @@ public class InMemoryUserRepository {
                 UserRepository.class.getClassLoader(),
                 new Class<?>[]{UserRepository.class},
                 (proxy, method, args) -> switch (method.getName()) {
-                    case "save" -> {
+                    case "save", "saveAndFlush" -> {
                         User user = (User) args[0];
                         if (user.getId() == null) {
                             user.setId(UUID.randomUUID());
@@ -47,6 +47,12 @@ public class InMemoryUserRepository {
                         yield null;
                     }
                     case "count" -> (long) storage.size();
+                    case "countByRole" -> {
+                        app.domain.Role role = (app.domain.Role) args[0];
+                        yield storage.values().stream()
+                                .filter(u -> u.getRole() == role)
+                                .count();
+                    }
                     case "hashCode" -> System.identityHashCode(proxy);
                     case "equals" -> proxy == args[0];
                     case "toString" -> "InMemoryUserRepository@" + Integer.toHexString(System.identityHashCode(proxy));

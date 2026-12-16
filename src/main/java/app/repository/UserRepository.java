@@ -1,5 +1,6 @@
 package app.repository;
 
+import app.domain.Role;
 import app.domain.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 
@@ -11,4 +12,6 @@ public interface UserRepository extends JpaRepository<User, UUID> {
     Optional<User> findByUsername(String username);
 
     boolean existsByUsername(String username);
+
+    long countByRole(Role role);
 }

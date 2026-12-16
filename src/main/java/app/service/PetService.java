@@ -161,11 +161,17 @@ public class PetService {
         if (pet.getName() == null || pet.getName().isBlank()) {
             throw new BadRequestException("Name must not be empty");
         }
+        if (pet.getName().trim().length() > 255) {
+            throw new BadRequestException("Name must not exceed 255 characters");
+        }
         if (pet.getType() == null) {
             throw new BadRequestException("Type must be CAT or DOG");
         }
         if (pet.getOwnerName() == null || pet.getOwnerName().isBlank()) {
             throw new BadRequestException("Owner name must not be empty");
+        }
+        if (pet.getOwnerName().trim().length() > 255) {
+            throw new BadRequestException("Owner name must not exceed 255 characters");
         }
     }
 

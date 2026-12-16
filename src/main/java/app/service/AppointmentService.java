@@ -121,6 +121,12 @@ public class AppointmentService {
         if (appointment.getVetName() == null || appointment.getVetName().isBlank()) {
             throw new BadRequestException("Vet name must not be empty");
         }
+        if (appointment.getVetName().trim().length() > 255) {
+            throw new BadRequestException("Vet name must not exceed 255 characters");
+        }
+        if (appointment.getNotes() != null && appointment.getNotes().length() > 1000) {
+            throw new BadRequestException("Notes must not exceed 1000 characters");
+        }
 
         if (appointment.getPet() == null || appointment.getPet().getId() == null) {
             throw new BadRequestException("Pet ID must not be empty");
