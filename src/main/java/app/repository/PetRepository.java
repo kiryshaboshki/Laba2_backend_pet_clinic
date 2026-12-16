@@ -1,8 +1,12 @@
 package app.repository;
 
 import app.domain.Pet;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
 
 import java.util.List;
@@ -18,6 +22,10 @@ public interface PetRepository extends JpaRepository<Pet, UUID> {
     @NonNull
     @EntityGraph(attributePaths = {"owner"})
     Optional<Pet> findById(@NonNull UUID id);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT p FROM Pet p JOIN FETCH p.owner WHERE p.id = :id")
+    Optional<Pet> findByIdForUpdate(@Param("id") UUID id);
 
     @Override
     @NonNull

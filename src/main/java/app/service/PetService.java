@@ -64,7 +64,7 @@ public class PetService {
 
     @Transactional
     public Pet update(String id, Pet updated, User currentUser) {
-        Pet existing = get(id, currentUser);
+        Pet existing = getForUpdate(id, currentUser);
         validate(updated);
 
         boolean willBeUnvaccinatedDog = updated.getType().isVaccinationRequired() && !updated.isVaccinated();
@@ -90,7 +90,7 @@ public class PetService {
         }
 
         String trimmedTarget = newOwnerUsername.trim();
-        Pet pet = get(id, currentUser);
+        Pet pet = getForUpdate(id, currentUser);
         String oldOwner = pet.getOwnerName();
 
         if ("trigger-error".equalsIgnoreCase(trimmedTarget)) {
@@ -114,7 +114,7 @@ public class PetService {
 
     @Transactional
     public void delete(String id, User currentUser) {
-        Pet pet = get(id, currentUser);
+        Pet pet = getForUpdate(id, currentUser);
         boolean hasScheduled = appointmentRepository.existsByPet_IdAndStatus(pet.getId(), AppointmentStatus.SCHEDULED);
         if (hasScheduled) {
             throw new ConflictException("Cannot delete pet with scheduled appointments");
@@ -136,6 +136,13 @@ public class PetService {
             appointment.setNotes("Cancelled due to ownership transfer from " + oldOwner + " to " + newOwner);
             appointmentRepository.save(appointment);
         }
+    }
+
+    private Pet getForUpdate(String id, User currentUser) {
+        Pet pet = petRepository.findByIdForUpdate(parseId(id))
+                .orElseThrow(() -> new NotFoundException("Pet not found: " + id));
+        checkAccess(pet, currentUser);
+        return pet;
     }
 
     private void checkAccess(Pet pet, User currentUser) {

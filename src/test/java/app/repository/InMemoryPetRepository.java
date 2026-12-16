@@ -26,7 +26,7 @@ public class InMemoryPetRepository {
                         storage.put(pet.getId(), pet);
                         yield pet;
                     }
-                    case "findById" -> {
+                    case "findById", "findByIdForUpdate" -> {
                         UUID id = (UUID) args[0];
                         yield Optional.ofNullable(storage.get(id));
                     }

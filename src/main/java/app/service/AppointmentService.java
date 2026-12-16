@@ -11,22 +11,41 @@ import app.exception.ForbiddenException;
 import app.exception.NotFoundException;
 import app.repository.AppointmentRepository;
 import app.repository.PetRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 @Service
 public class AppointmentService {
 
     private final AppointmentRepository appointmentRepository;
     private final PetRepository petRepository;
+    private final TransactionTemplate transactionTemplate;
+    private final ConcurrentHashMap<String, ReentrantLock> vetLocks = new ConcurrentHashMap<>();
 
     public AppointmentService(AppointmentRepository appointmentRepository, PetRepository petRepository) {
         this.appointmentRepository = appointmentRepository;
         this.petRepository = petRepository;
+        this.transactionTemplate = null;
+    }
+
+    @Autowired
+    public AppointmentService(AppointmentRepository appointmentRepository,
+                              PetRepository petRepository,
+                              PlatformTransactionManager transactionManager) {
+        this.appointmentRepository = appointmentRepository;
+        this.petRepository = petRepository;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
     }
 
     public List<Appointment> list(String vetName, AppointmentStatus status, User currentUser) {
@@ -54,16 +73,43 @@ public class AppointmentService {
         return appointment;
     }
 
-    @Transactional
     public Appointment create(Appointment appointment, User currentUser) {
-        validate(appointment, null, currentUser);
-        appointment.setId(null);
-        appointment.setStatus(AppointmentStatus.SCHEDULED);
-        return appointmentRepository.save(appointment);
+        if (appointment == null || appointment.getVetName() == null || appointment.getVetName().isBlank()) {
+            return executeInTransaction(() -> {
+                validate(appointment, null, currentUser);
+                return appointment;
+            });
+        }
+
+        ReentrantLock lock = vetLocks.computeIfAbsent(vetKey(appointment.getVetName()), k -> new ReentrantLock());
+        lock.lock();
+        try {
+            return executeInTransaction(() -> {
+                validate(appointment, null, currentUser);
+                appointment.setId(null);
+                appointment.setStatus(AppointmentStatus.SCHEDULED);
+                return appointmentRepository.save(appointment);
+            });
+        } finally {
+            lock.unlock();
+        }
     }
 
-    @Transactional
     public Appointment update(String id, Appointment updated, User currentUser) {
+        if (updated == null || updated.getVetName() == null || updated.getVetName().isBlank()) {
+            return executeInTransaction(() -> doUpdate(id, updated, currentUser));
+        }
+
+        ReentrantLock lock = vetLocks.computeIfAbsent(vetKey(updated.getVetName()), k -> new ReentrantLock());
+        lock.lock();
+        try {
+            return executeInTransaction(() -> doUpdate(id, updated, currentUser));
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private Appointment doUpdate(String id, Appointment updated, User currentUser) {
         Appointment existing = get(id, currentUser);
         if (existing.getStatus() != AppointmentStatus.SCHEDULED) {
             throw new ConflictException("Only SCHEDULED appointments can be updated");
@@ -111,6 +157,17 @@ public class AppointmentService {
         }
         appointment.setStatus(AppointmentStatus.CANCELLED);
         return appointmentRepository.save(appointment);
+    }
+
+    private Appointment executeInTransaction(Supplier<Appointment> action) {
+        if (transactionTemplate == null) {
+            return action.get();
+        }
+        return transactionTemplate.execute(status -> action.get());
+    }
+
+    private String vetKey(String vetName) {
+        return vetName.trim().toLowerCase(Locale.ROOT);
     }
 
     private void validate(Appointment appointment, UUID currentId, User currentUser) {
