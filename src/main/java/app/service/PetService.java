@@ -93,13 +93,6 @@ public class PetService {
         Pet pet = getForUpdate(id, currentUser);
         String oldOwner = pet.getOwnerName();
 
-        if ("trigger-error".equalsIgnoreCase(trimmedTarget)) {
-            pet.setOwnerName(trimmedTarget);
-            petRepository.save(pet);
-            cancelScheduledAppointments(pet, oldOwner, trimmedTarget);
-            throw new ConflictException("Simulated error for transaction rollback verification");
-        }
-
         User newOwner = userRepository.findByUsername(trimmedTarget)
                 .orElseThrow(() -> new NotFoundException("User not found: " + trimmedTarget));
 

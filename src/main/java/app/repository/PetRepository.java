@@ -5,6 +5,7 @@ import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.EntityGraph;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Lock;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 import org.springframework.lang.NonNull;
@@ -31,4 +32,8 @@ public interface PetRepository extends JpaRepository<Pet, UUID> {
     @NonNull
     @EntityGraph(attributePaths = {"owner"})
     List<Pet> findAll();
+
+    @Modifying
+    @Query("UPDATE Pet p SET p.owner = :owner WHERE p.owner IS NULL")
+    void assignOwnerToOrphanPets(@Param("owner") app.domain.User owner);
 }
