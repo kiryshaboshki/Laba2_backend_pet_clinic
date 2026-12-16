@@ -48,6 +48,12 @@ curl -s -i -X POST "$BASE/auth/register" \
   -d "{\"username\":\"$ALICE\",\"password\":\"$PASS\"}"
 echo ""
 
+echo -e "\nОжидается: 400 Bad Request (регистрация с двоеточием):"
+curl -s -i -X POST "$BASE/auth/register" \
+  -H "Content-Type: application/json" \
+  -d '{"username":"bad:user","password":"pass123"}'
+echo ""
+
 echo "Текущий профиль Alice (GET /auth/me):"
 curl -s -u "$ALICE:$PASS" "$BASE/auth/me"
 echo -e "\n"
@@ -135,10 +141,10 @@ APPT2_RESP=$(curl -s -u "$BOB:$PASS" -X POST "$BASE/appointments" \
   -d "{\"petId\":\"$REX_ID\",\"vetName\":\"Dr.Watson\",\"dateTime\":\"$T_1500\",\"durationMinutes\":30}")
 echo "$APPT2_RESP"
 
-echo -e "\nОжидается: 409 Conflict и откат транзакции (trigger-error):"
+echo -e "\nОжидается: 404 Not Found (передача несуществующему пользователю):"
 curl -s -i -u "$BOB:$PASS" -X POST "$BASE/pets/$REX_ID/transfer" \
   -H "Content-Type: application/json" \
-  -d '{"newOwnerUsername":"trigger-error"}'
+  -d '{"newOwnerUsername":"non_existent_user"}'
 echo ""
 
 echo "Передача Rex от Bob к Alice — ожидается 200 OK:"
