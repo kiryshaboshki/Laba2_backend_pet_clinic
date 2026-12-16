@@ -234,6 +234,144 @@ class SecurityIntegrationTest {
         assertEquals(usersCount, petRepository.count());
     }
 
+    @Test
+    @DisplayName("Concurrent registration of same username should return one 201 and seven 409")
+    void shouldReturn409OnConcurrentDuplicateRegistration() throws Exception {
+        int threads = 8;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        CountDownLatch ready = new CountDownLatch(threads);
+        CountDownLatch start = new CountDownLatch(1);
+        List<Callable<Integer>> tasks = new ArrayList<>();
+
+        for (int i = 0; i < threads; i++) {
+            tasks.add(() -> {
+                ready.countDown();
+                start.await();
+                MvcResult res = mockMvc.perform(post("/auth/register")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"username\":\"race_user\",\"password\":\"pass123\"}"))
+                        .andReturn();
+                return res.getResponse().getStatus();
+            });
+        }
+
+        List<Future<Integer>> futures = new ArrayList<>();
+        for (Callable<Integer> task : tasks) {
+            futures.add(executor.submit(task));
+        }
+        ready.await();
+        start.countDown();
+
+        int createdCount = 0;
+        int conflictCount = 0;
+        for (Future<Integer> future : futures) {
+            int status = future.get();
+            if (status == 201) createdCount++;
+            else if (status == 409) conflictCount++;
+            else fail("Unexpected HTTP status during concurrent registration: " + status);
+        }
+        executor.shutdown();
+
+        assertEquals(1, createdCount);
+        assertEquals(threads - 1, conflictCount);
+    }
+
+    @Test
+    @DisplayName("Concurrent booking to the same vet slot by different users should allow only one 201 and return 409 for the other")
+    void shouldAllowOnlyOneBookingOnConcurrentSameVetSlot() throws Exception {
+        registerUser("alice", "pass123");
+        registerUser("bob", "pass123");
+
+        String alicePetId = createPetAs("alice", "pass123", "Barsik", PetType.CAT, "Alice", true);
+        String bobPetId = createPetAs("bob", "pass123", "Rex", PetType.DOG, "Bob", true);
+        String slot = LocalDateTime.now().plusDays(5).withHour(10).withMinute(0).withSecond(0).withNano(0).toString();
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        Callable<Integer> aliceTask = () -> {
+            ready.countDown();
+            start.await();
+            return mockMvc.perform(post("/appointments")
+                            .with(httpBasic("alice", "pass123"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(String.format("{\"petId\":\"%s\",\"vetName\":\"Dr. Race\",\"dateTime\":\"%s\",\"durationMinutes\":30}", alicePetId, slot)))
+                    .andReturn().getResponse().getStatus();
+        };
+
+        Callable<Integer> bobTask = () -> {
+            ready.countDown();
+            start.await();
+            return mockMvc.perform(post("/appointments")
+                            .with(httpBasic("bob", "pass123"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(String.format("{\"petId\":\"%s\",\"vetName\":\"Dr. Race\",\"dateTime\":\"%s\",\"durationMinutes\":30}", bobPetId, slot)))
+                    .andReturn().getResponse().getStatus();
+        };
+
+        Future<Integer> f1 = executor.submit(aliceTask);
+        Future<Integer> f2 = executor.submit(bobTask);
+        ready.await();
+        start.countDown();
+
+        int s1 = f1.get();
+        int s2 = f2.get();
+        executor.shutdown();
+
+        assertTrue((s1 == 201 && s2 == 409) || (s1 == 409 && s2 == 201),
+                "Expected one 201 and one 409, got: " + s1 + " and " + s2);
+        assertEquals(1, appointmentRepository.count());
+    }
+
+    @Test
+    @DisplayName("Concurrent transfer and PUT by old owner should never return ownership to old owner")
+    void shouldPreventOldOwnerReclaimingPetOnConcurrentTransferAndUpdate() throws Exception {
+        registerUser("alice", "pass123");
+        registerUser("bob", "pass123");
+        String petId = createPetAs("alice", "pass123", "Barsik", PetType.CAT, "Alice", true);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+
+        Future<Integer> transferFuture = executor.submit(() -> {
+            ready.countDown();
+            start.await();
+            return mockMvc.perform(post("/pets/" + petId + "/transfer")
+                            .with(httpBasic("alice", "pass123"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"newOwnerUsername\":\"bob\"}"))
+                    .andReturn().getResponse().getStatus();
+        });
+
+        Future<Integer> updateFuture = executor.submit(() -> {
+            ready.countDown();
+            start.await();
+            return mockMvc.perform(put("/pets/" + petId)
+                            .with(httpBasic("alice", "pass123"))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"BarsikUpdated\",\"type\":\"CAT\",\"ownerName\":\"Alice\",\"vaccinated\":true}"))
+                    .andReturn().getResponse().getStatus();
+        });
+
+        ready.await();
+        start.countDown();
+
+        int transferStatus = transferFuture.get();
+        int updateStatus = updateFuture.get();
+        executor.shutdown();
+
+        assertEquals(200, transferStatus);
+        assertTrue(updateStatus == 200 || updateStatus == 403, "Expected 200 or 403 for PUT, got: " + updateStatus);
+
+        mockMvc.perform(get("/pets/" + petId).with(httpBasic("alice", "pass123")))
+                .andExpect(status().isForbidden());
+        mockMvc.perform(get("/pets/" + petId).with(httpBasic("bob", "pass123")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.ownerName").value("bob"));
+    }
+
     private String registerUser(String username, String password) throws Exception {
         MvcResult result = mockMvc.perform(post("/auth/register")
                         .contentType(MediaType.APPLICATION_JSON)

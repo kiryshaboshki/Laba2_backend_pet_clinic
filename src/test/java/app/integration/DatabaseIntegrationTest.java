@@ -6,18 +6,21 @@ import app.domain.Pet;
 import app.domain.PetType;
 import app.domain.Role;
 import app.domain.User;
-import app.exception.ConflictException;
 import app.repository.AppointmentRepository;
 import app.repository.PetRepository;
 import app.repository.UserRepository;
 import app.service.AppointmentService;
 import app.service.PetService;
 import app.service.UserService;
+import jakarta.persistence.EntityManagerFactory;
+import org.hibernate.SessionFactory;
+import org.hibernate.stat.Statistics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.SpyBean;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -25,6 +28,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
 
 @SpringBootTest
 @DisplayName("Database Integration Tests - Persistence, Transactions & Relationships")
@@ -42,16 +48,20 @@ class DatabaseIntegrationTest {
     @Autowired
     private PetRepository petRepository;
 
-    @Autowired
+    @SpyBean
     private AppointmentRepository appointmentRepository;
 
     @Autowired
     private UserRepository userRepository;
 
+    @Autowired
+    private EntityManagerFactory entityManagerFactory;
+
     private User testOwner;
 
     @BeforeEach
     void cleanUp() {
+        reset(appointmentRepository);
         appointmentRepository.deleteAll();
         petRepository.deleteAll();
         userRepository.findAll().stream()
@@ -84,6 +94,7 @@ class DatabaseIntegrationTest {
     @Test
     @DisplayName("Atomic operation modifying multiple related resources with rollback on failure")
     void shouldRollbackAllChangesWhenErrorOccursInTransaction() {
+        User newOwner = userService.register("new_owner", "password123");
         Pet pet = petService.create(new Pet(null, "Rex", PetType.DOG, "Original Owner", true), testOwner);
 
         LocalDateTime time1 = LocalDateTime.now().plusDays(1).withHour(10).withMinute(0);
@@ -91,8 +102,15 @@ class DatabaseIntegrationTest {
         Appointment a1 = appointmentRepository.save(new Appointment(null, pet, "Dr. House", time1, 30, AppointmentStatus.SCHEDULED));
         Appointment a2 = appointmentRepository.save(new Appointment(null, pet, "Dr. Watson", time2, 30, AppointmentStatus.SCHEDULED));
 
-        assertThrows(ConflictException.class, () ->
-                petService.transferOwnership(pet.getId().toString(), "trigger-error", testOwner));
+        doThrow(new RuntimeException("Simulated persistence failure"))
+                .when(appointmentRepository).save(any(Appointment.class));
+
+        try {
+            assertThrows(RuntimeException.class, () ->
+                    petService.transferOwnership(pet.getId().toString(), newOwner.getUsername(), testOwner));
+        } finally {
+            reset(appointmentRepository);
+        }
 
         Pet petAfterRollback = petRepository.findById(pet.getId()).orElseThrow();
         assertEquals("Original Owner", petAfterRollback.getOwnerName());
@@ -119,8 +137,13 @@ class DatabaseIntegrationTest {
 
         assertEquals(30, createdAppointments.size());
 
+        Statistics statistics = entityManagerFactory.unwrap(SessionFactory.class).getStatistics();
+        statistics.clear();
+
         List<Appointment> detailedList = appointmentService.listDetailed(testOwner);
 
+        long queryCount = statistics.getPrepareStatementCount();
+        assertEquals(1, queryCount, "Expected single SQL query via JOIN FETCH, but executed: " + queryCount);
         assertEquals(30, detailedList.size());
         for (Appointment a : detailedList) {
             assertNotNull(a.getPet());
@@ -129,7 +152,7 @@ class DatabaseIntegrationTest {
     }
 
     @Test
-    @DisplayName("Default admin account from V3 migration should exist with ADMIN role")
+    @DisplayName("Default admin account should exist with ADMIN role")
     void shouldHaveSeededAdminAccount() {
         User admin = userService.getByUsername("admin");
         assertEquals(Role.ADMIN, admin.getRole());

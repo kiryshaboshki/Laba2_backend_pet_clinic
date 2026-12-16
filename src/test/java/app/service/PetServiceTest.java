@@ -98,6 +98,9 @@ class PetServiceTest {
 
         Pet blankOwner = new Pet(null, "Barsik", PetType.CAT, "   ", false);
         assertThrows(BadRequestException.class, () -> petService.create(blankOwner, owner));
+
+        Pet longName = new Pet(null, "a".repeat(256), PetType.CAT, "Ivan", false);
+        assertThrows(BadRequestException.class, () -> petService.create(longName, owner));
     }
 
     @Test
@@ -287,12 +290,12 @@ class PetServiceTest {
     }
 
     @Test
-    @DisplayName("transferOwnership() should throw ConflictException when trigger-error is passed")
-    void shouldThrowConflictWhenTriggerErrorPassed() {
+    @DisplayName("transferOwnership() should throw NotFoundException when target user does not exist")
+    void shouldThrowNotFoundWhenTargetUserMissing() {
         Pet pet = petService.create(new Pet(null, "Barsik", PetType.CAT, "Ivan", true), owner);
 
-        assertThrows(ConflictException.class,
-                () -> petService.transferOwnership(pet.getId().toString(), "trigger-error", owner));
+        assertThrows(NotFoundException.class,
+                () -> petService.transferOwnership(pet.getId().toString(), "non_existent_user", owner));
     }
 
     @Test

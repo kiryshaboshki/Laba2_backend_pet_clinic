@@ -57,6 +57,8 @@ class UserServiceTest {
     void shouldThrowBadRequestForInvalidCredentials() {
         assertThrows(BadRequestException.class, () -> userService.register(null, "secret"));
         assertThrows(BadRequestException.class, () -> userService.register("   ", "secret"));
+        assertThrows(BadRequestException.class, () -> userService.register("alice:bob", "secret"));
+        assertThrows(BadRequestException.class, () -> userService.register("ab", "secret"));
         assertThrows(BadRequestException.class, () -> userService.register("bob", null));
         assertThrows(BadRequestException.class, () -> userService.register("bob", "123"));
     }
@@ -74,13 +76,20 @@ class UserServiceTest {
     }
 
     @Test
-    @DisplayName("updateRole() should change user role")
-    void shouldUpdateUserRole() {
-        User user = userService.register("bob", "password");
-        User updated = userService.updateRole(user.getId().toString(), Role.ADMIN);
+    @DisplayName("updateRole() should change user role and protect last admin")
+    void shouldUpdateUserRoleAndProtectLastAdmin() {
+        User user1 = userService.register("bob", "password");
+        User user2 = userService.register("alice", "password");
 
-        assertEquals(Role.ADMIN, updated.getRole());
-        assertEquals(Role.ADMIN, userService.get(user.getId().toString()).getRole());
+        User admin1 = userService.updateRole(user1.getId().toString(), Role.ADMIN);
+        assertEquals(Role.ADMIN, admin1.getRole());
+
+        assertThrows(ConflictException.class,
+                () -> userService.updateRole(admin1.getId().toString(), Role.USER));
+
+        userService.updateRole(user2.getId().toString(), Role.ADMIN);
+        User demoted = userService.updateRole(admin1.getId().toString(), Role.USER);
+        assertEquals(Role.USER, demoted.getRole());
     }
 
     @Test
