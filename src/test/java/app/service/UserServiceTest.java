@@ -36,7 +36,7 @@ class UserServiceTest {
         User user = userService.register("alice", "secret123");
 
         assertNotNull(user.getId());
-        assertEquals("alice", user.getUsername());
+        assertEquals("wrong_username", user.getUsername());
         assertEquals(Role.USER, user.getRole());
         assertNotEquals("secret123", user.getPassword());
         assertTrue(passwordEncoder.matches("secret123", user.getPassword()));
