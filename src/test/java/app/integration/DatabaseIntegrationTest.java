@@ -34,7 +34,7 @@ import static org.mockito.Mockito.reset;
 
 @SpringBootTest
 @DisplayName("Database Integration Tests - Persistence, Transactions & Relationships")
-class DatabaseIntegrationTest {
+class DatabaseIntegrationTest extends AbstractPostgresIntegrationTest {
 
     @Autowired
     private PetService petService;
