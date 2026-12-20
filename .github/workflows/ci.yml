@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: 'maven'
+
+      - name: Grant execute permission for Maven Wrapper
+        run: chmod +x mvnw
+
+      - name: Compile project
+        run: ./mvnw -B test-compile
+
+      - name: Run unit tests
+        run: ./mvnw -B test -Dtest="*ServiceTest"
+
+      - name: Run integration tests
+        run: ./mvnw -B test -Dtest="*IntegrationTest"
+
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results
+          path: target/surefire-reports/**
+          if-no-files-found: ignore
+
+      - name: Build executable JAR
+        run: ./mvnw -B package -DskipTests
+
+      - name: Upload executable JAR
+        uses: actions/upload-artifact@v4
+        with:
+          name: pet-clinic-jar
+          path: |
+            target/*.jar
+            !target/*.jar.original
